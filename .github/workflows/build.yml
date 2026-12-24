@@ -1,0 +1,49 @@
+name: Build samples
+
+on:
+  workflow_dispatch: # the "Run workflow" button
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: msvc-x64, lto: "OFF" }
+          - { name: msvc-x64-ltcg, lto: "ON" }
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Configure
+        run: cmake -S . -B build -A x64 -DSAMPLES_LTO=${{ matrix.lto }}
+
+      - name: Build
+        run: cmake --build build --config Release --parallel --target traps Plugin_VST3
+
+      - name: Collect
+        shell: pwsh
+        run: |
+          cmake --install build --config Release --prefix out --component samples
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Select-String -Path build/CMakeCache.txt -Pattern '^CMAKE_CXX_FLAGS|^SAMPLES_LTO' |
+            ForEach-Object Line | Set-Content out/build.txt
+          Get-ChildItem build/CMakeFiles -Recurse -Filter CMakeCXXCompiler.cmake |
+            Select-String -Pattern 'CMAKE_CXX_COMPILER_VERSION "|CMAKE_CXX_COMPILER_ID "' |
+            ForEach-Object Line | Add-Content out/build.txt
+          Get-ChildItem out | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: out
+          if-no-files-found: error
+          retention-days: 30
